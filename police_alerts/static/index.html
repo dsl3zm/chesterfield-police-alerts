@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chesterfield Police Alerts</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="alternate" type="application/rss+xml" title="Chesterfield Police Alerts RSS" href="/feed.xml">
+  <link rel="icon" href="data:,">
+  <script src="/static/vendor/leaflet.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="/" data-nav="/">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Chesterfield Police Alerts<small>Private local website</small></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="/" data-nav="/">Recent calls</a>
+        <a href="/map" data-nav="/map">Map</a>
+        <a href="/statistics" data-nav="/statistics">Statistics</a>
+        <a href="/history" data-nav="/history">Historical data</a>
+        <a href="/collection" data-nav="/collection">Collection log</a>
+      </nav>
+      <button id="subscribe" class="subscribe" type="button">Subscribe via RSS</button>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <div class="heading">
+      <div>
+        <p class="eyebrow">Chesterfield County, Virginia</p>
+        <h1 id="title">Recent calls</h1>
+        <p id="subtitle" class="muted">Reported police calls collected from Chesterfield County.</p>
+      </div>
+      <div id="update" class="update" role="status">Loading collection status…</div>
+    </div>
+    <div id="warning" class="warning" role="alert" hidden></div>
+
+    <section id="filters-section" class="panel filters-panel" aria-label="Filters">
+      <form id="filters">
+        <label class="search">Search
+          <input type="search" name="q" placeholder="Call type, location, or ID">
+        </label>
+        <label>Category<select name="category"><option value="">All categories</option></select></label>
+        <label>Police beat<select name="beat"><option value="">All beats</option></select></label>
+        <label>Listing<select name="presence">
+          <option value="">All calls</option>
+          <option value="active">Active</option>
+          <option value="inactive">No longer listed</option>
+          <option value="imported">Imported records</option>
+        </select></label>
+        <label>From<input type="date" name="from"></label>
+        <label>To<input type="date" name="to"></label>
+        <div class="filter-actions">
+          <button class="primary" type="submit">Apply filters</button>
+          <button type="button" id="reset">Reset</button>
+          <button type="button" id="more" aria-expanded="false" aria-controls="extra-filters">More filters</button>
+        </div>
+        <div id="extra-filters" class="extra" hidden>
+          <label>Call type<select name="type"><option value="">All call types</option></select></label>
+          <label>Street<select name="street"><option value="">All streets</option></select></label>
+          <label>Priority<select name="priority"><option value="">All priorities</option></select></label>
+        </div>
+      </form>
+    </section>
+
+    <div id="error" class="error" role="alert" hidden></div>
+    <div id="summary" class="summary" aria-live="polite"></div>
+    <div id="content"><div class="panel empty">Loading calls…</div></div>
+  </main>
+
+  <footer class="wrap">
+    <p><strong>For emergencies, call 911.</strong> This is an unofficial website. Data source:
+      <a href="https://www.chesterfield.gov/3999/Active-Police-Calls" target="_blank" rel="noopener noreferrer">Chesterfield County Active Police Calls</a>.
+    </p>
+    <p>Records are reported calls based on information available at dispatch and may not represent confirmed crimes.
+      Locations are approximate. All times are Eastern Time. A call that is no longer listed is not necessarily resolved.</p>
+  </footer>
+
+  <dialog id="rss-dialog">
+    <h2>Subscribe via RSS</h2>
+    <p>Add this address to an RSS reader on this computer. The feed contains the latest 50 matching calls and is available only locally.</p>
+    <label>Feed address<input id="rss-url" readonly></label>
+    <div class="dialog-actions">
+      <button type="button" id="copy-rss" class="primary">Copy address</button>
+      <a id="open-rss" href="/feed.xml" target="_blank" rel="noopener">Open feed</a>
+      <button type="button" id="close-rss">Close</button>
+    </div>
+    <p id="copy-status" role="status"></p>
+  </dialog>
+</body>
+</html>

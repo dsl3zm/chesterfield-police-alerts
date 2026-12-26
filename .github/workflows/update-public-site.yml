@@ -1,0 +1,105 @@
+name: Update public police alerts
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-police-alerts
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'dsl3zm/chesterfield-police-alerts' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PUBLIC_SITE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install collector dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Restore filtered public data
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/state"
+          set +e
+          git ls-remote --exit-code --heads origin refs/heads/public-data > /dev/null
+          result=$?
+          set -e
+          if [ "$result" -eq 0 ]; then
+            git fetch --depth=1 origin refs/heads/public-data
+            git show FETCH_HEAD:state.json > "$RUNNER_TEMP/state/state.json"
+          elif [ "$result" -ne 2 ]; then
+            echo "Could not check for saved public data" >&2
+            exit "$result"
+          fi
+
+      - name: Collect, filter, and build
+        env:
+          PUBLIC_SITE_PRIVACY_KEY: ${{ secrets.PUBLIC_SITE_PRIVACY_KEY }}
+        run: |
+          python public_site.py update \
+            --state "$RUNNER_TEMP/state/state.json" \
+            --output _site \
+            --site-url https://dsl3zm.github.io/chesterfield-police-alerts/
+
+      - name: Save filtered public data
+        run: |
+          set -euo pipefail
+          save="$RUNNER_TEMP/save-public-data"
+          mkdir -p "$save"
+          cp "$RUNNER_TEMP/state/state.json" "$save/state.json"
+          remote=$(git remote get-url origin)
+          cd "$save"
+          git init -q -b public-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          git commit -q -m "Update filtered public police calls"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
+          git push --force "$remote" HEAD:refs/heads/public-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Upload website
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          path: _site
+          retention-days: 1
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
