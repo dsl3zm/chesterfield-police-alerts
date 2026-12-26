@@ -22,8 +22,14 @@
     timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", weekday: "short", hourCycle: "h23"
   });
+  const partsCache = new Map();
   function parts(value) {
-    return Object.fromEntries(formatter.formatToParts(new Date(value)).map(p => [p.type, p.value]));
+    let p = partsCache.get(value);
+    if (!p) {
+      p = Object.fromEntries(formatter.formatToParts(new Date(value)).map(x => [x.type, x.value]));
+      partsCache.set(value, p);
+    }
+    return p;
   }
   function day(value) {
     const p = parts(value);
@@ -42,8 +48,10 @@
     if (f.from && f.to && f.from > f.to) throw new Error("The start date must be on or before the end date");
     if (f.presence && !["active", "inactive", "imported"].includes(f.presence)) throw new Error("Invalid listing status");
     return calls.filter(c => {
-      const d = day(c.received_at);
-      if (f.from && d < f.from || f.to && d > f.to) return false;
+      if (f.from || f.to) {
+        const d = day(c.received_at);
+        if (f.from && d < f.from || f.to && d > f.to) return false;
+      }
       for (const k of ["category", "presence", "priority"]) if (f[k] && String(c[k] || "") !== f[k]) return false;
       if (f.beat && (c.beat || "__unknown__") !== f.beat) return false;
       if (f.type && c.normalized_type !== f.type.toUpperCase()) return false;

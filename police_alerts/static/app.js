@@ -2,6 +2,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const pub = window.PolicePublic || null;
+  const vendor = new URL("vendor/", document.currentScript.src).href;
   function routeUrl(p) {
     if (!pub) return p;
     return pub.base + (p === "/" ? "" : p.replace(/^\//, "") + "/");
@@ -24,7 +25,7 @@
     "/collection": ["Collection log", "Recent attempts to collect active police calls from Chesterfield County."]
   };
   let data = null, requestNumber = 0, page = 1, map = null, mapMode = "clusters";
-  let lastView = "", renderedSignature = "";
+  let renderedSignature = "", searchTimer = 0;
   const pageSize = 25;
 
   function el(tag, text, cls) {
@@ -44,16 +45,48 @@
     b.addEventListener("click", action);
     return b;
   }
+  // Creating Intl formatters is slow, so share them between all rows.
+  const dateOptions = {timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric"};
+  const dateFormat = new Intl.DateTimeFormat("en-US", dateOptions);
+  const timeFormat = new Intl.DateTimeFormat("en-US",
+    {...dateOptions, hour: "numeric", minute: "2-digit", timeZoneName: "short"});
   function fmt(value, dateOnly = false) {
     if (!value) return "Unknown";
-    const d = new Date(value);
-    const options = {timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric"};
-    if (!dateOnly) Object.assign(options, {hour: "numeric", minute: "2-digit"});
-    const formatted = new Intl.DateTimeFormat("en-US", options).format(d);
-    if (dateOnly) return formatted;
-    const zone = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", timeZoneName: "short"})
-      .formatToParts(d).find(p => p.type === "timeZoneName").value;
-    return `${formatted} ${zone}`;
+    return (dateOnly ? dateFormat : timeFormat).format(new Date(value));
+  }
+  function agoText(value) {
+    const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60000);
+    if (!(minutes >= 0 && minutes < 1440)) return "";
+    if (minutes < 1) return "Just now";
+    return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
+  }
+  function ago(value) {
+    const node = el("small", agoText(value));
+    node.dataset.ago = value;
+    return node;
+  }
+  function refreshAgo() {
+    document.querySelectorAll("[data-ago]").forEach(n => { n.textContent = agoText(n.dataset.ago); });
+  }
+
+  // Leaflet is by far the largest asset, so load it only when a map is needed.
+  let leaflet = null;
+  function loadLeaflet() {
+    if (!leaflet) {
+      const add = (node, before) => new Promise((resolve, reject) => {
+        node.onload = resolve;
+        node.onerror = () => { node.remove(); reject(new Error("Unable to load the map")); };
+        document.head.insertBefore(node, before);
+      });
+      const css = el("link"), js = el("script");
+      css.rel = "stylesheet";
+      css.href = vendor + "leaflet.css";
+      js.src = vendor + "leaflet.js";
+      // Keep Leaflet's styles before ours so our overrides still apply.
+      leaflet = Promise.all([add(css, document.querySelector('link[rel="stylesheet"]')), add(js, null)])
+        .catch(err => { leaflet = null; throw err; });
+    }
+    return leaflet;
   }
   function filters() {
     const params = new URLSearchParams(location.search);
@@ -87,9 +120,11 @@
     const select = form.elements[name];
     const current = new URLSearchParams(location.search).get(name) || "";
     const selected = select.value;
-    select.replaceChildren(new Option(all, ""));
     const list = [...values];
     for (const v of [current, selected]) if (v && !list.includes(v)) list.push(v);
+    // Leave unchanged lists alone so background updates don't disturb an open menu.
+    if (select.options.length === list.length + 1 && list.every((v, i) => select.options[i + 1].value === v)) return;
+    select.replaceChildren(new Option(all, ""));
     for (const v of list) select.add(new Option(label(v), v));
     select.value = selected;
   }
@@ -101,13 +136,33 @@
       if (input.tagName === "SELECT" && value && ![...input.options].some(o => o.value === value)) {
         input.add(new Option(value, value));
       }
-      input.value = value;
+      // Don't rewrite text while someone is typing a trailing space.
+      if (input.value.trim() !== value) input.value = value;
     }
-    const extra = ["type", "street", "priority"].some(k => params.get(k));
-    if (extra) showExtra(true);
+    renderChips(params);
+  }
+  function renderChips(params) {
+    const names = {
+      q: "Search", category: "Category", type: "Call type", beat: "Police beat", presence: "Listing",
+      from: "From", to: "To", street: "Street", priority: "Priority"
+    };
+    const chips = [...params].map(([k, v]) => {
+      const text = k === "beat" ? beat(v) : k === "presence" ? listing({presence: v}) : v;
+      const chip = button(`${names[k]}: ${text}`, () => {
+        const next = filters();
+        next.delete(k);
+        navigate(routeUrl(path()) + query(next));
+      }, "chip");
+      chip.setAttribute("aria-label", `Remove filter ${names[k]}: ${text}`);
+      return chip;
+    });
+    $("chips").hidden = !chips.length;
+    $("chips").replaceChildren(...chips);
   }
   function showExtra(show) {
     $("extra-filters").hidden = !show;
+    form.classList.toggle("expanded", show);
+    $("more").textContent = show ? "Fewer filters" : "More filters";
     $("more").setAttribute("aria-expanded", String(show));
   }
   function updateNav() {
@@ -119,6 +174,7 @@
     });
   }
   function navigate(url, replace = false) {
+    clearTimeout(searchTimer);
     if (replace) history.replaceState(null, "", url);
     else history.pushState(null, "", url);
     page = 1;
@@ -145,9 +201,8 @@
   }
   function renderStatus(status) {
     if (!status) return;
-    $("update").textContent = status.last_success
-      ? `Last successful update: ${fmt(status.last_success)}`
-      : "No successful collection yet";
+    if (status.last_success) $("update").replaceChildren(`Updated ${fmt(status.last_success)}`, ago(status.last_success));
+    else $("update").textContent = "No successful collection yet";
     const warnings = [];
     if (status.last_run && !status.last_run.success) {
       warnings.push("The latest collection attempt failed. Previously saved calls are still available.");
@@ -182,12 +237,19 @@
     form.elements.presence.closest("label").hidden = historical;
     form.elements.priority.closest("label").hidden = historical;
 
+    if (detail || p === "/collection") $("summary").replaceChildren();
+    let loading = 0;
     if (!background) {
-      destroyMap();
-      $("content").replaceChildren(el("div", "Loading calls…", "panel empty"));
-      $("summary").replaceChildren();
+      if (p === "/map") loadLeaflet().catch(() => {});
       showError("");
       renderedSignature = "";
+      // Keep the current view until new data arrives; most responses are fast
+      // enough that a loading message would only flash.
+      loading = setTimeout(() => {
+        if (current !== requestNumber) return;
+        destroyMap();
+        $("content").replaceChildren(el("div", "Loading calls…", "panel empty"));
+      }, 200);
     }
     try {
       if (detail) {
@@ -242,14 +304,16 @@
           if (current === requestNumber) renderStatus(status);
         } catch {}
       }
+    } finally {
+      clearTimeout(loading);
     }
   }
 
   function renderData(preserveMap = false) {
     const s = data.stats;
     $("summary").replaceChildren(...[
-      [s.total, "Matching calls"], [s.active, "Currently active"],
-      [s.mapped, "Mapped calls"], [s.unmapped, "Calls without a map location"]
+      [s.total, "Matching calls"], [s.active, "Active now"],
+      [s.mapped, "Mapped"], [s.unmapped, "Not mapped"]
     ].map(([n, label]) => {
       const box = el("div", null, "metric");
       box.append(el("strong", n.toLocaleString()), el("span", label));
@@ -354,7 +418,9 @@
       const loc = el("div", c.location || "Unknown");
       loc.append(el("small", "ID " + c.county_id));
       cell(tr, "Approximate location", loc);
-      cell(tr, "Received", fmt(c.received_at, !!c.historical));
+      const received = el("div", fmt(c.received_at, !!c.historical));
+      if (!c.historical) received.append(ago(c.received_at));
+      cell(tr, "Received", received);
       if (c.historical) {
         cell(tr, "District", c.district);
         cell(tr, "ZIP code", c.zip_code);
@@ -428,6 +494,46 @@
     tileWarning.hidden = true;
     panel.append(tileWarning);
 
+    let draw = () => {};
+    function switchMode(mode) {
+      mapMode = mode;
+      clusterButton.setAttribute("aria-pressed", String(mode === "clusters"));
+      heatButton.setAttribute("aria-pressed", String(mode === "heatmap"));
+      draw();
+    }
+    function start() {
+      draw = startMap(mapDiv, mapped, previousView, tileWarning);
+    }
+    if (window.L) start();
+    else loadLeaflet().then(() => { if (mapDiv.isConnected) start(); }).catch(() => {
+      tileWarning.hidden = false;
+      tileWarning.textContent = "The map could not be loaded. Reload the page to try again.";
+    });
+
+    if (!embedded) {
+      const below = el("section", null, "panel map-below");
+      below.append(el("h2", "Calls by police beat"));
+      below.append(beatLink());
+      below.append(bars(data.stats.beats, "beat", beat));
+      const unmapped = calls.filter(c => c.latitude === null || c.longitude === null);
+      container.append(below);
+      if (unmapped.length) {
+        const list = el("section", null, "panel map-below");
+        list.append(el("h2", `Calls without a map location (${unmapped.length})`));
+        const ul = el("ul");
+        unmapped.slice(0, 100).forEach(c => {
+          const li = el("li");
+          li.append(callLink(c), document.createTextNode(` — ${c.location || "Unknown location"} (${precision(c.precision)})`));
+          ul.append(li);
+        });
+        list.append(ul);
+        if (unmapped.length > 100) list.append(el("p", "Showing the first 100 unmapped calls.", "note"));
+        container.append(list);
+      }
+    }
+  }
+
+  function startMap(mapDiv, mapped, previousView, tileWarning) {
     map = L.map(mapDiv, {scrollWheelZoom: false, zoomAnimation: false, fadeAnimation: false}).setView([37.38, -77.59], 10);
     const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
@@ -507,40 +613,14 @@
         layer.addLayer(marker);
       });
     }
-    function switchMode(mode) {
-      mapMode = mode;
-      clusterButton.setAttribute("aria-pressed", String(mode === "clusters"));
-      heatButton.setAttribute("aria-pressed", String(mode === "heatmap"));
-      draw();
-    }
     if (previousView) currentMap.setView(previousView.center, previousView.zoom);
     else if (mapped.length) {
       currentMap.fitBounds(L.latLngBounds(mapped.map(c => [c.latitude, c.longitude])), {padding: [40, 40], maxZoom: 14});
     }
-    currentMap.on("zoomend moveend", () => { if (mapMode === "clusters") draw(); });
+    // Clusters depend only on zoom. Redrawing after a pan would also close open popups.
+    currentMap.on("zoomend", () => { if (mapMode === "clusters") draw(); });
     draw();
-
-    if (!embedded) {
-      const below = el("section", null, "panel map-below");
-      below.append(el("h2", "Calls by police beat"));
-      below.append(beatLink());
-      below.append(bars(data.stats.beats, "beat", beat));
-      const unmapped = calls.filter(c => c.latitude === null || c.longitude === null);
-      container.append(below);
-      if (unmapped.length) {
-        const list = el("section", null, "panel map-below");
-        list.append(el("h2", `Calls without a map location (${unmapped.length})`));
-        const ul = el("ul");
-        unmapped.slice(0, 100).forEach(c => {
-          const li = el("li");
-          li.append(callLink(c), document.createTextNode(` — ${c.location || "Unknown location"} (${precision(c.precision)})`));
-          ul.append(li);
-        });
-        list.append(ul);
-        if (unmapped.length > 100) list.append(el("p", "Showing the first 100 unmapped calls.", "note"));
-        container.append(list);
-      }
-    }
+    return draw;
   }
 
   function beatLink() {
@@ -698,8 +778,7 @@
     $("content").replaceChildren(panel);
   }
 
-  form.addEventListener("submit", event => {
-    event.preventDefault();
+  function applyForm(replace = false) {
     const params = new URLSearchParams();
     for (const k of keys) {
       const value = form.elements[k].value.trim();
@@ -709,7 +788,17 @@
       showError("The start date must be on or before the end date.");
       return;
     }
-    navigate(routeUrl(path()) + query(params));
+    navigate(routeUrl(path()) + query(params), replace);
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    applyForm();
+  });
+  form.elements.q.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (form.elements.q.value.trim() !== (filters().get("q") || "")) applyForm(true);
+    }, 250);
   });
   form.querySelectorAll("select, input[type=date]").forEach(input => {
     input.addEventListener("change", () => form.requestSubmit());
@@ -763,7 +852,17 @@
 
   syncForm();
   load();
-  setInterval(() => {
-    if (!document.hidden) load(true);
-  }, 30000);
+  function refresh() {
+    if (document.hidden) return;
+    refreshAgo();
+    load(true);
+  }
+  // The public site is rebuilt every 15 minutes, so it needs fewer checks.
+  setInterval(refresh, pub ? 120000 : 30000);
+  document.addEventListener("visibilitychange", refresh);
+  // Fetch the map library early when someone is about to open the map.
+  const mapLink = document.querySelector('[data-nav="/map"]');
+  for (const type of ["pointerenter", "focus", "touchstart"]) {
+    mapLink.addEventListener(type, () => loadLeaflet().catch(() => {}), {once: true, passive: true});
+  }
 })();

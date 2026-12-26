@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Unofficial listing of reported Chesterfield County, Virginia police calls.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#102d45">
   <title>Chesterfield Police Alerts</title>
-  <link rel="stylesheet" href="/static/vendor/leaflet.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="alternate" type="application/rss+xml" title="Chesterfield Police Alerts RSS" href="/feed.xml">
   <link rel="icon" href="data:,">
-  <script src="/static/vendor/leaflet.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -46,20 +47,20 @@
         <label class="search">Search
           <input type="search" name="q" placeholder="Call type, location, or ID">
         </label>
-        <label>Category<select name="category"><option value="">All categories</option></select></label>
-        <label>Police beat<select name="beat"><option value="">All beats</option></select></label>
-        <label>Listing<select name="presence">
+        <label class="secondary">Category<select name="category"><option value="">All categories</option></select></label>
+        <label class="secondary">Police beat<select name="beat"><option value="">All beats</option></select></label>
+        <label class="secondary">Listing<select name="presence">
           <option value="">All calls</option>
           <option value="active">Active</option>
           <option value="inactive">No longer listed</option>
           <option value="imported">Imported records</option>
         </select></label>
-        <label>From<input type="date" name="from"></label>
-        <label>To<input type="date" name="to"></label>
+        <label class="secondary">From<input type="date" name="from"></label>
+        <label class="secondary">To<input type="date" name="to"></label>
         <div class="filter-actions">
           <button class="primary" type="submit">Apply filters</button>
           <button type="button" id="reset">Reset</button>
-          <button type="button" id="more" aria-expanded="false" aria-controls="extra-filters">More filters</button>
+          <button type="button" id="more" aria-expanded="false" aria-controls="filters">More filters</button>
         </div>
         <div id="extra-filters" class="extra" hidden>
           <label>Call type<select name="type"><option value="">All call types</option></select></label>
@@ -67,10 +68,16 @@
           <label>Priority<select name="priority"><option value="">All priorities</option></select></label>
         </div>
       </form>
+      <div id="chips" class="chips" role="group" aria-label="Active filters" hidden></div>
     </section>
 
     <div id="error" class="error" role="alert" hidden></div>
-    <div id="summary" class="summary" aria-live="polite"></div>
+    <div id="summary" class="summary" aria-live="polite">
+      <div class="metric"><strong>–</strong><span>Matching calls</span></div>
+      <div class="metric"><strong>–</strong><span>Active now</span></div>
+      <div class="metric"><strong>–</strong><span>Mapped</span></div>
+      <div class="metric"><strong>–</strong><span>Not mapped</span></div>
+    </div>
     <div id="content"><div class="panel empty">Loading calls…</div></div>
   </main>
 

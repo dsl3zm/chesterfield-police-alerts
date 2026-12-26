@@ -443,10 +443,21 @@ def build_site(state, output, site_url=DEFAULT_URL):
             f'<script src="{base}static/public.js" defer></script>\n'
             f'  <script src="{base}static/app.js" defer></script>')
 
+        # GitHub Pages caches files for several minutes. Versioned URLs keep a new
+        # page from running with an older script or stylesheet.
+        def versioned(match):
+            digest = hashlib.sha256((STATIC / match.group(1)).read_bytes()).hexdigest()[:10]
+            return f'"{base}static/{match.group(1)}?v={digest}"'
+        template = re.sub(rf'"{re.escape(base)}static/([\w.-]+)"', versioned, template)
+        map_template = template.replace(
+            "</head>",
+            f'  <link rel="preload" as="style" href="{base}static/vendor/leaflet.css">\n'
+            f'  <link rel="preload" as="script" href="{base}static/vendor/leaflet.js">\n</head>', 1)
+
         def page(relative):
             dest = temp / relative / "index.html" if relative else temp / "index.html"
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(template)
+            dest.write_text(map_template if relative == "map" else template)
 
         for route in ("", "map", "statistics"):
             page(route)
